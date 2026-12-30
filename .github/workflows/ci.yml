@@ -28,5 +28,5 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm run hydrate:model-data
-      - run: npm run build --workspace @earendil-works/pi-coding-agent
+      - run: npm run build:offline
       - run: npx vitest --run packages/coding-agent/test/suite/agent-session-agent-memory.test.ts
