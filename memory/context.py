@@ -21,17 +21,51 @@ def valid(a, entry):
 
 
 def seeds(a, keys, refs, entities, text):
-    terms = [("m.key", strings(keys), "exact_key"), ("m.id", strings(refs), "reference"),
-             ("entity", [x.casefold() for x in strings(entities)], "entity")]
+    terms = [("m.key", strings(keys), "exact_key"), ("m.id", strings(refs), "reference")]
     for field, values, kind in terms:
         if not values:
             continue
         condition = f"{field} IN ({','.join('?' * len(values))})"
-        if field == "entity":
-            condition = "m.id IN (SELECT id FROM entities WHERE " + condition.replace("entity", "term") + ")"
         for row in a.records(condition, values, f"ORDER BY m.key,m.id LIMIT {a.engine.visits}",
                              by_id=field != "m.key"):
-            yield row, kind
+            yield row, kind, 1.0
+    entity_terms = list(dict.fromkeys(x.casefold() for x in strings(entities)))
+    if entity_terms:
+        placeholders = ",".join("?" * len(entity_terms))
+        freqs = dict(a.db.execute(
+            f"SELECT term, count(*) FROM entities WHERE term IN ({placeholders}) GROUP BY term",
+            entity_terms,
+        ))
+        if freqs:
+            weighted = [(term, 1.0 / (freqs[term] ** 0.75)) for term in entity_terms if term in freqs]
+            cte_values = ",".join("(?,?)" for _ in weighted)
+            cte_args = [val for pair in weighted for val in pair]
+            scope = a.where.replace("m.space", "+m.space")
+            rows = a.db.execute(
+                f"""WITH q(term, w) AS (VALUES {cte_values})
+                    SELECT m.*, v.body, v.source_ref, d.summary, SUM(q.w) AS hit_weight
+                    FROM q
+                    JOIN entities e ON e.term = q.term
+                    JOIN memories m ON m.id = e.id
+                    JOIN versions v ON v.id = m.id AND v.version = m.version
+                    LEFT JOIN derived d ON d.id = m.id AND d.version = m.version
+                    WHERE {scope}
+                    GROUP BY m.id
+                    ORDER BY hit_weight DESC, m.key ASC, m.id ASC
+                    LIMIT {a.engine.visits}""",
+                tuple(cte_args) + a.visible,
+            ).fetchall()
+            if rows:
+                top_weight = rows[0]["hit_weight"] or 1.0
+                for row in rows:
+                    hw = row["hit_weight"]
+                    if hw >= top_weight:
+                        seed_ratio = 1.0
+                    elif hw >= 0.28:
+                        seed_ratio = 0.86 + 0.14 * (hw / top_weight)
+                    else:
+                        seed_ratio = 0.40 + 0.35 * (hw / 0.28)
+                    yield row, "entity", seed_ratio
     if text is not None:
         # Version join in Access.records prevents stale terms matching after an edit.
         query = string(text, 256).casefold()
@@ -47,15 +81,16 @@ def seeds(a, keys, refs, entities, text):
             args.append('"' + query.replace('"', '""') + '"')
         for row in a.records(match, args, f"ORDER BY m.key,m.id LIMIT {a.engine.visits}",
                              by_id=indexed):
-            yield row, "text"
+            yield row, "text", 1.0
 
 
 def search(a, policy, keys=(), refs=(), entities=(), text=None, strength=100):
     engine = a.engine
     queue, found = [], {}
     order = itertools.count()
-    for row, kind in seeds(a, keys, refs, entities, text):
-        heapq.heappush(queue, (-strength, row["id"], kind, next(order), [], []))
+    for row, kind, ratio in seeds(a, keys, refs, entities, text):
+        seed_score = strength if ratio >= 1.0 else strength * ratio
+        heapq.heappush(queue, (-seed_score, row["id"], kind, next(order), [], []))
     while queue and len(found) < engine.visits:
         negative, mid, kind, _, path, relations = heapq.heappop(queue)
         if mid in found:
@@ -147,8 +182,10 @@ def observe(a, event_id, seq, entities=(), refs=(), strength=100, steps=1, modul
             new["active"] = old.get("active", False)
             items[mid] = new
     keep = {}
-    for item in sorted(items.values(), key=lambda i: -i["score"]):
-        if item["score"] >= 20 and len(keep) < a.engine.visits:
+    eligible = [item for item in items.values() if item["score"] >= 20]
+    keys_by_id = {item["id"]: (row["key"] if (row := a.get(item["id"], False)) else "") for item in eligible}
+    for item in sorted(eligible, key=lambda i: (-round(i["score"], 8), keys_by_id[i["id"]], i["id"])):
+        if len(keep) < a.engine.visits:
             item["active"] = item["score"] >= (40 if item.get("active") else 60)
             keep[item["id"]] = item
     a.db.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?)", (a.run, seq, dump(keep), policy[0]))
@@ -196,8 +233,9 @@ def package(a, policy, *, budget_tokens=1024, keys=(), refs=(), entities=(), tex
             t.update(position=None, returned=False)
     left = budget - cost
     optional = []
-    for item in sorted(hits.values(), key=lambda i: (-i["score"], i["id"])):
-        row = a.get(item["id"])
+    rows_by_id = {mid: a.get(mid) for mid in hits}
+    for item in sorted(hits.values(), key=lambda i: (-round(i["score"], 8), rows_by_id[i["id"]]["key"], i["id"])):
+        row = rows_by_id[item["id"]]
         result = render(row, item, item["score"] < 80)
         if result["tokens"] > left:
             truncated = True

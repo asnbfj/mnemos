@@ -18,6 +18,7 @@ import {
 	loadOrCreateProfileToken,
 	resolveEngineDir,
 } from "./bridge.ts";
+import { type ConversationTurn, recordConversationHistory } from "./conversation.ts";
 import {
 	AGENT_MEMORY_CUSTOM_TYPE,
 	buildCompactionCheckpointProposal,
@@ -40,6 +41,7 @@ import { type AgentMemoryToolRuntime, createAgentMemoryTools } from "./tools.ts"
 import type {
 	AgentMemoryExtensionOptions,
 	AuditResult,
+	ConversationMemoryScope,
 	DecideResult,
 	ForgetResult,
 	LinkResult,
@@ -68,6 +70,14 @@ export {
 	resolveEngineDir,
 } from "./bridge.ts";
 export {
+	buildConversationMemoryRecords,
+	type ConversationMemoryRecord,
+	type ConversationMemoryValue,
+	type ConversationRole,
+	type ConversationTurn,
+	recordConversationHistory,
+} from "./conversation.ts";
+export {
 	AGENT_MEMORY_CUSTOM_TYPE,
 	buildCompactionCheckpointProposal,
 	buildFixVerifiedProposal,
@@ -92,6 +102,7 @@ export type {
 	AgentMemoryExtensionOptions,
 	AuditResult,
 	BridgePingResult,
+	ConversationMemoryScope,
 	DecideResult,
 	FeedbackResult,
 	ForgetResult,
@@ -225,6 +236,15 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+function parseBooleanFlag(value: string | undefined): boolean {
+	const normalized = value?.trim().toLowerCase();
+	return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
+}
+
+function parseConversationScope(value: string | undefined): ConversationMemoryScope {
+	return value === "workspace" || value === "private" || value === "session" ? value : "workspace";
+}
+
 function extractTextContent(content: string | ReadonlyArray<{ type: string; text?: string }>): string {
 	if (typeof content === "string") return content;
 	const parts: string[] = [];
@@ -333,6 +353,10 @@ export function createAgentMemoryExtension(options: AgentMemoryExtensionOptions 
 	const halfLife = options.halfLife ?? DEFAULT_HALF_LIFE;
 	const processor = options.processor ?? "offline";
 	const autoObserve = options.autoObserve ?? true;
+	const autoRecordConversation =
+		options.autoRecordConversation ?? parseBooleanFlag(process.env.PI_AGENT_MEMORY_RECORD_CONVERSATION);
+	const conversationScope =
+		options.conversationScope ?? parseConversationScope(process.env.PI_AGENT_MEMORY_CONVERSATION_SCOPE);
 	const autoRecall = options.autoRecall ?? true;
 	const autoPropose = options.autoPropose ?? true;
 	const replaceCompaction = options.replaceCompaction ?? true;
@@ -349,6 +373,9 @@ export function createAgentMemoryExtension(options: AgentMemoryExtensionOptions 
 	if (!Number.isInteger(previousTaskMaxItems) || previousTaskMaxItems < 0 || !(previousTaskBudgetRatio >= 0)) {
 		throw new RangeError("Previous task limits must be nonnegative and the item limit must be an integer");
 	}
+	if (conversationScope !== "workspace" && conversationScope !== "private" && conversationScope !== "session") {
+		throw new RangeError("conversationScope must be workspace, private, or session");
+	}
 
 	return (pi) => {
 		let state: ReadyState | undefined;
@@ -360,6 +387,7 @@ export function createAgentMemoryExtension(options: AgentMemoryExtensionOptions 
 		let decayedInCurrentTurn = false;
 		let regularDecayAppliedInCurrentTurn = false;
 		let pendingTools: ToolSignal[] = [];
+		let pendingConversation: ConversationTurn[] = [];
 		let observationQueue: Promise<void> = Promise.resolve();
 		const stagedProposalFingerprints = new Set<string>();
 
@@ -426,6 +454,7 @@ export function createAgentMemoryExtension(options: AgentMemoryExtensionOptions 
 			state = undefined;
 			resetAttentionTracking();
 			activePromptSignals = undefined;
+			pendingConversation = [];
 			stagedProposalFingerprints.clear();
 			seq = 0;
 			await current?.bridge.close();
@@ -705,6 +734,38 @@ export function createAgentMemoryExtension(options: AgentMemoryExtensionOptions 
 					if (res.status === "applied") markAutoDecayApplied();
 				} catch {
 					// Non-fatal observation error should not break user prompt execution.
+				}
+			}),
+		);
+
+		pi.on("message_end", (event, ctx) => {
+			if (!autoRecordConversation) return;
+			const message = event.message;
+			if (message.role !== "user" && message.role !== "assistant") return;
+			if (message.role === "assistant" && message.stopReason !== "stop" && message.stopReason !== "length") {
+				return;
+			}
+			const text = extractTextContent(message.content).trim();
+			if (!text) return;
+			pendingConversation.push({
+				role: message.role,
+				text,
+				timestamp: Number.isFinite(message.timestamp) ? message.timestamp : Date.now(),
+				sessionId: resolveSessionId(ctx),
+			});
+		});
+
+		pi.on("agent_settled", (event, ctx) =>
+			enqueueObservation(async () => {
+				const turns = pendingConversation;
+				pendingConversation = [];
+				if (!autoRecordConversation || event.aborted || turns.length === 0) return;
+				const ready = await ensureReady(ctx);
+				if (!ready) return;
+				try {
+					await recordConversationHistory(ready.bridge, ready.identity, turns, { scope: conversationScope });
+				} catch {
+					// Conversation history recording is best-effort and must not interrupt the session.
 				}
 			}),
 		);
@@ -1108,6 +1169,7 @@ export function createAgentMemoryExtension(options: AgentMemoryExtensionOptions 
 									.join(", ") || "(none)"
 							}`,
 							`  previous task: ${previousTaskMaxItems} summaries, up to ${previousTaskBudgetRatio * 100}% of optional budget`,
+							`  conversation capture: ${autoRecordConversation ? `on (${conversationScope})` : "off"}`,
 							`  fts5: ${String(info.fts)} | cap: ${info.cap} | hops: ${info.hops} | branch: ${info.branch} | visits: ${info.visits} | half_life: ${info.half_life} | processor: ${info.processor}`,
 							`  last_request_id: ${lastRecallPacket?.request_id ?? "(none)"}`,
 						];

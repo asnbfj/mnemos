@@ -13,6 +13,7 @@ import {
 	type AgentMemoryExtensionOptions,
 	type AuditResult,
 	buildCompactionCheckpointProposal,
+	buildConversationMemoryRecords,
 	buildFixVerifiedProposal,
 	createAgentMemoryExtension,
 	type DecideResult,
@@ -30,6 +31,7 @@ import {
 	type RecallPacket,
 	type RememberResult,
 	type ReplayReport,
+	recordConversationHistory,
 	type TrainResult,
 } from "../../src/extensions/agent-memory/index.ts";
 import { buildEvictedFixProposal } from "../../src/extensions/agent-memory/signals.ts";
@@ -276,6 +278,155 @@ describe("AgentSession built-in agent-memory integration", () => {
 		const bobRead = getToolResult(session3.harness, "memory_read");
 		expect(bobRead.isError).toBe(true);
 		expect(getMessageText(bobRead)).toContain("not_found");
+	});
+
+	it("automatically records completed user and assistant turns for later cross-session recall", async () => {
+		const { dbPath } = makeTempDb();
+
+		const first = await createMemorySession({
+			dbPath,
+			workspace: "W-conversation",
+			actor: "alice",
+			token: "token-conversation",
+			autoRecordConversation: true,
+		});
+		first.harness.setResponses([fauxAssistantMessage("The maintenance token for the observatory is cobalt-7421.")]);
+		await first.harness.session.prompt(
+			"The greenhouse access phrase is verbena-88. Please confirm the maintenance status.",
+		);
+		await shutdownSession(first);
+
+		const second = await createMemorySession({
+			dbPath,
+			workspace: "W-conversation",
+			actor: "alice",
+			token: "token-conversation",
+		});
+		const recalled = await captureMemory(
+			second,
+			"What are the greenhouse access phrase and observatory maintenance token?",
+		);
+
+		expect(recalled).toContain("verbena-88");
+		expect(recalled).toContain("cobalt-7421");
+	});
+
+	it("imports arbitrary conversation history in bounded chunks and recalls it later", async () => {
+		const { dbPath } = makeTempDb();
+		const filler = "Routine greenhouse inspection note. ".repeat(220);
+		const fact = "The observatory maintenance token is cobalt-7421.";
+		const text = filler + fact;
+		const turn = {
+			role: "assistant" as const,
+			text,
+			timestamp: 1_700_000_000_000,
+			sessionId: "session-7",
+			sourceRef: "longmemeval:q1:session-7:turn-3",
+		};
+		const records = buildConversationMemoryRecords(turn);
+		expect(records.length).toBeGreaterThan(1);
+		expect(records.map((record) => record.value.text).join("")).toBe(text);
+		for (const record of records) {
+			expect(Buffer.byteLength(JSON.stringify(record.value), "utf8")).toBeLessThanOrEqual(8192);
+			expect(record.sourceRef.startsWith("longmemeval:q1:session-7:turn-3:p")).toBe(true);
+		}
+
+		const bridge = new AgentMemoryBridge({
+			dbPath,
+			engineDir: ENGINE_DIR,
+			pythonCommand: "python3",
+			cap: 4096,
+			hops: 2,
+			branch: 10,
+			visits: 100,
+			halfLife: 4,
+			processor: "offline",
+		});
+		try {
+			await bridge.grant("token-history", "W-history", "historian", "writer");
+			const recorded = await recordConversationHistory(
+				bridge,
+				{ token: "token-history", workspace: "W-history", session: "import", runId: "default" },
+				[turn],
+			);
+			expect(recorded).toBe(records.length);
+		} finally {
+			await bridge.close();
+		}
+
+		const managed = await createMemorySession({
+			dbPath,
+			workspace: "W-history",
+			actor: "historian",
+			token: "token-history",
+		});
+		const recalled = await captureMemory(managed, "What is the observatory maintenance token?");
+		expect(recalled).toContain("cobalt-7421");
+	});
+
+	it("links adjacent conversation turns in a session and prioritizes rare multi-term/stemmed matches over filler", async () => {
+		const { dbPath } = makeTempDb();
+		const fillerTurns = Array.from({ length: 18 }, (_, index) => ({
+			role: "user" as const,
+			text: `Session filler ${index}: discussing general daily classes and practice schedules.`,
+			timestamp: 1_700_000_010_000 + index * 1000,
+			sessionId: `filler-${index}`,
+			sourceRef: `chat:filler-${index}:t1`,
+		}));
+		const targetTurns = [
+			{
+				role: "assistant" as const,
+				text: "Do you prefer studio yoga classes or practicing on your own?",
+				timestamp: 1_700_000_500_000,
+				date: "2023/05/20 (Sat) 19:19",
+				sessionId: "target-session",
+				sourceRef: "chat:target:t1",
+			},
+			{
+				role: "user" as const,
+				text: "I use LotusFlow at home every morning and marinated ribs afterward.",
+				timestamp: 1_700_000_501_000,
+				date: "2023/05/20 (Sat) 19:20",
+				sessionId: "target-session",
+				sourceRef: "chat:target:t2",
+			},
+		];
+
+		const bridge = new AgentMemoryBridge({
+			dbPath,
+			engineDir: ENGINE_DIR,
+			pythonCommand: "python3",
+			cap: 4096,
+			hops: 2,
+			branch: 10,
+			visits: 100,
+			halfLife: 4,
+			processor: "none",
+		});
+		try {
+			await bridge.grant("token-adj", "W-adj", "historian", "writer");
+			await recordConversationHistory(
+				bridge,
+				{ token: "token-adj", workspace: "W-adj", session: "import", runId: "default" },
+				[...fillerTurns, ...targetTurns],
+			);
+		} finally {
+			await bridge.close();
+		}
+
+		const managed = await createMemorySession({
+			dbPath,
+			workspace: "W-adj",
+			actor: "historian",
+			token: "token-adj",
+			budgetTokens: 1024,
+		});
+		const yogaRecall = await captureMemory(managed, "Where do I take yoga classes?");
+		expect(yogaRecall).toContain("LotusFlow");
+		expect(yogaRecall).toContain("2023/05/20 (Sat) 19:20");
+
+		const stemRecall = await captureMemory(managed, "How did I marinate the ribs?");
+		expect(stemRecall).toContain("marinated ribs");
 	});
 
 	it("enforces optimistic concurrency on memory_revise and supports withdrawal purge via memory_forget/progress", async () => {

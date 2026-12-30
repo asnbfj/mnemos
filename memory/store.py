@@ -131,7 +131,12 @@ def digest(text):
 
 def summary(body):
     val = json.loads(body)
-    text = val if isinstance(val, str) else body
+    if isinstance(val, str):
+        text = val
+    elif isinstance(val, dict) and isinstance(val.get("text"), str) and val["text"]:
+        text = val["text"]
+    else:
+        text = body
     return text[:32] + ("…" if len(text) > 32 else "")
 
 

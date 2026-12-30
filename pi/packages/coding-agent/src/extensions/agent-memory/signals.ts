@@ -88,37 +88,235 @@ const DOTTED_KEY_RE = /\b[a-zA-Z][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+)+\b/g;
 const HEX_ID_RE = /\b[0-9a-f]{32}\b/g;
 const BACKTICK_RE = /`([^`\n]{2,64})`/g;
 const PATH_RE = /(?:^|[\s"'(`])((?:[./~]?[\w.-]+\/)+[\w.-]+(?:\.[\w-]+)?)/g;
-const IDENTIFIER_RE = /\b[a-zA-Z][a-zA-Z0-9_-]{2,48}\b/g;
+const IDENTIFIER_RE = /\b(?:[a-zA-Z][a-zA-Z0-9_-]{2,48}|[A-Z][A-Z0-9]|[a-zA-Z]\d|\d+[a-zA-Z][a-zA-Z0-9_-]{0,24})\b/g;
+const PLAIN_PROSE_WORD_RE = /^[A-Z]?[a-z]{3,}$/;
+const DOUBLE_CONSONANT_RE = /([bdfgmnprt])\1$/;
 const ERROR_CODE_RE =
 	/\b(?:TS\d{3,5}|ERR_[A-Z0-9_]{2,32}|SQLITE_[A-Z_]{2,32}|HTTP_[45]\d{2}|E(?:NOENT|ACCES|PERM|EXIST|BUSY|TIMEDOUT|CONNREFUSED|CONNRESET|PIPE|INVAL|ISDIR|NOTDIR|NOTEMPTY|ADDRINUSE))\b/g;
 const ERROR_CLASS_RE = /\b[A-Z][a-zA-Z0-9]+(?:Error|Exception|Fault|Failure)\b/g;
 const PATTERN_META_RE = /[*?[\]{}()^$|\\]/;
 
 const STOP_WORDS = new Set([
-	"the",
+	"about",
+	"above",
+	"after",
+	"again",
+	"against",
+	"all",
+	"already",
+	"also",
+	"although",
+	"always",
+	"among",
 	"and",
+	"another",
+	"any",
+	"anyone",
+	"anything",
+	"are",
+	"around",
+	"back",
+	"because",
+	"been",
+	"before",
+	"behind",
+	"being",
+	"below",
+	"between",
+	"beyond",
+	"both",
+	"can",
+	"cannot",
+	"come",
+	"came",
+	"could",
+	"current",
+	"currently",
+	"date",
+	"did",
+	"does",
+	"doing",
+	"done",
+	"down",
+	"during",
+	"each",
+	"either",
+	"else",
+	"even",
+	"ever",
+	"every",
+	"everything",
+	"except",
+	"false",
+	"find",
 	"for",
-	"with",
 	"from",
-	"that",
-	"this",
+	"gave",
+	"get",
+	"gets",
+	"getting",
+	"give",
+	"given",
+	"giving",
+	"goes",
+	"going",
+	"gone",
+	"good",
+	"got",
+	"had",
+	"has",
 	"have",
-	"will",
+	"having",
+	"help",
+	"her",
+	"here",
+	"hers",
+	"herself",
+	"him",
+	"himself",
+	"his",
+	"how",
+	"however",
+	"into",
+	"its",
+	"itself",
+	"just",
+	"keep",
+	"kept",
+	"know",
+	"knew",
+	"known",
+	"let",
+	"like",
+	"look",
+	"looking",
+	"made",
+	"make",
+	"makes",
+	"making",
+	"many",
+	"may",
+	"maybe",
+	"might",
+	"more",
+	"most",
+	"much",
+	"must",
+	"myself",
+	"need",
+	"needed",
+	"never",
+	"none",
+	"not",
+	"nothing",
+	"now",
+	"null",
+	"off",
+	"often",
+	"once",
+	"one",
+	"only",
+	"onto",
+	"other",
+	"others",
+	"our",
+	"ours",
+	"ourselves",
+	"out",
+	"over",
+	"own",
+	"perhaps",
+	"please",
+	"put",
+	"question",
+	"quite",
+	"really",
+	"recall",
+	"remember",
+	"said",
+	"same",
+	"saw",
+	"say",
+	"saying",
+	"says",
+	"see",
+	"seen",
+	"shall",
+	"she",
+	"should",
+	"since",
+	"some",
+	"someone",
+	"something",
+	"sometimes",
+	"still",
+	"such",
+	"suggest",
+	"sure",
+	"take",
+	"taken",
+	"takes",
+	"taking",
+	"tell",
+	"than",
+	"that",
+	"the",
+	"their",
+	"theirs",
+	"them",
+	"themselves",
+	"then",
+	"there",
+	"these",
+	"they",
+	"thing",
+	"things",
+	"think",
+	"thinking",
+	"this",
+	"those",
+	"though",
+	"through",
+	"told",
+	"too",
+	"took",
+	"true",
+	"try",
+	"trying",
+	"under",
+	"until",
+	"upon",
+	"use",
+	"used",
+	"using",
+	"usually",
+	"very",
+	"want",
+	"wanted",
+	"was",
+	"way",
+	"well",
+	"went",
+	"were",
 	"what",
 	"when",
 	"where",
+	"whether",
 	"which",
-	"into",
-	"only",
-	"also",
-	"then",
-	"than",
-	"true",
-	"false",
-	"null",
-	"none",
-	"please",
-	"help",
+	"while",
+	"who",
+	"whom",
+	"whose",
+	"why",
+	"will",
+	"with",
+	"within",
+	"without",
+	"would",
+	"you",
+	"your",
+	"yours",
+	"yourself",
 ]);
 
 const GENERIC_TOOL_NAMES = new Set(["read", "grep", "find", "ls", "bash", "powershell", "edit", "write"]);
@@ -757,6 +955,60 @@ function pushUnique(target: string[], value: string, max: number): void {
 	}
 }
 
+function pushUniqueCaseInsensitive(target: string[], seenLower: Set<string>, value: string, max: number): void {
+	const trimmed = value.trim();
+	if (!trimmed || trimmed.length > 128 || target.length >= max) return;
+	const lower = trimmed.toLowerCase();
+	if (seenLower.has(lower)) return;
+	seenLower.add(lower);
+	target.push(trimmed);
+}
+
+/** Light deterministic English inflection normalizer for plain prose words (never touches code symbols). */
+function stemProseWord(word: string): string | undefined {
+	if (!PLAIN_PROSE_WORD_RE.test(word)) return undefined;
+	let stem = word.toLowerCase();
+	if (stem.endsWith("ies") && stem.length > 4) {
+		stem = `${stem.slice(0, -3)}y`;
+	} else if (stem.endsWith("sses")) {
+		stem = stem.slice(0, -2);
+	} else if (
+		(stem.endsWith("ches") || stem.endsWith("shes") || stem.endsWith("xes") || stem.endsWith("zes")) &&
+		stem.length > 4
+	) {
+		stem = stem.slice(0, -2);
+	} else if (
+		stem.endsWith("s") &&
+		!stem.endsWith("ss") &&
+		!stem.endsWith("us") &&
+		!stem.endsWith("is") &&
+		stem.length > 3
+	) {
+		stem = stem.slice(0, -1);
+	}
+
+	if (stem.endsWith("ing") && stem.length >= 6) {
+		stem = stem.slice(0, -3);
+		if (DOUBLE_CONSONANT_RE.test(stem)) stem = stem.slice(0, -1);
+	} else if (stem.endsWith("ed") && !stem.endsWith("eed") && stem.length >= 5) {
+		stem = stem.slice(0, -2);
+		if (DOUBLE_CONSONANT_RE.test(stem)) stem = stem.slice(0, -1);
+	} else if (
+		stem.endsWith("e") &&
+		!stem.endsWith("ee") &&
+		!stem.endsWith("le") &&
+		!stem.endsWith("ye") &&
+		stem.length >= 4
+	) {
+		stem = stem.slice(0, -1);
+	}
+
+	if (stem.length < 3 || stem === word.toLowerCase() || STOP_WORDS.has(stem)) {
+		return undefined;
+	}
+	return stem;
+}
+
 function isGenericFilename(name: string): boolean {
 	return GENERIC_FILENAMES.has(name.toLowerCase());
 }
@@ -849,6 +1101,8 @@ export function extractPromptSignals(prompt: string): ExtractedSignals {
 	const keys: string[] = [];
 	const refs: string[] = [];
 	const entities: string[] = [];
+	const seenEntities = new Set<string>();
+	const stems: string[] = [];
 
 	for (const match of prompt.matchAll(HEX_ID_RE)) {
 		pushUnique(refs, match[0], 16);
@@ -857,8 +1111,8 @@ export function extractPromptSignals(prompt: string): ExtractedSignals {
 	for (const match of prompt.matchAll(PATH_RE)) {
 		const pathValue = match[1];
 		if (!pathValue) continue;
-		pushUnique(entities, pathValue, 24);
-		pushUnique(entities, basename(pathValue), 24);
+		pushUniqueCaseInsensitive(entities, seenEntities, pathValue, 32);
+		pushUniqueCaseInsensitive(entities, seenEntities, basename(pathValue), 32);
 	}
 
 	for (const match of prompt.matchAll(DOTTED_KEY_RE)) {
@@ -866,7 +1120,7 @@ export function extractPromptSignals(prompt: string): ExtractedSignals {
 		// Avoid treating file extensions like foo.ts as memory keys when already captured as paths,
 		// but still expose both key and entity lookups for dotted names.
 		pushUnique(keys, token, 16);
-		pushUnique(entities, token, 24);
+		pushUniqueCaseInsensitive(entities, seenEntities, token, 32);
 	}
 
 	for (const match of prompt.matchAll(BACKTICK_RE)) {
@@ -875,13 +1129,20 @@ export function extractPromptSignals(prompt: string): ExtractedSignals {
 		if (inner.includes(".") && !inner.includes(" ") && !inner.includes("/")) {
 			pushUnique(keys, inner, 16);
 		}
-		pushUnique(entities, inner, 24);
+		pushUniqueCaseInsensitive(entities, seenEntities, inner, 32);
 	}
 
 	for (const match of prompt.matchAll(IDENTIFIER_RE)) {
 		const word = match[0];
 		if (STOP_WORDS.has(word.toLowerCase())) continue;
-		pushUnique(entities, word, 24);
+		pushUniqueCaseInsensitive(entities, seenEntities, word, 32);
+		const stem = stemProseWord(word);
+		if (stem) stems.push(stem);
+	}
+
+	for (const stem of stems) {
+		if (entities.length >= 32) break;
+		pushUniqueCaseInsensitive(entities, seenEntities, stem, 32);
 	}
 
 	// Keep literal substring text lookup short and clean for non-ASCII / phrase queries when no key was found.
@@ -889,6 +1150,29 @@ export function extractPromptSignals(prompt: string): ExtractedSignals {
 	const text = keys.length === 0 && compact.length >= 2 && compact.length <= 64 ? compact : undefined;
 
 	return { keys, refs, entities, text };
+}
+
+/**
+ * Extract the same identifier-like terms used by prompt recall, with a larger storage-side budget.
+ * Conversation memory writes and recall queries must use identical tokenization or entity lookups drift.
+ */
+export function extractConversationTerms(text: string, limit = 64): string[] {
+	const terms: string[] = [];
+	const seen = new Set<string>();
+	const stems: string[] = [];
+	for (const match of text.matchAll(IDENTIFIER_RE)) {
+		const word = match[0];
+		if (STOP_WORDS.has(word.toLowerCase())) continue;
+		pushUniqueCaseInsensitive(terms, seen, word, limit);
+		const stem = stemProseWord(word);
+		if (stem) stems.push(stem);
+		if (terms.length >= limit) break;
+	}
+	for (const stem of stems) {
+		if (terms.length >= limit) break;
+		pushUniqueCaseInsensitive(terms, seen, stem, limit);
+	}
+	return terms;
 }
 
 const GENERIC_TASK_WORDS = new Set([

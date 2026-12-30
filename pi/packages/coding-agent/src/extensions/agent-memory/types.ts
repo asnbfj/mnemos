@@ -3,6 +3,7 @@
  */
 
 export type MemoryScope = "workspace" | "private" | "session" | "global";
+export type ConversationMemoryScope = "workspace" | "private" | "session";
 export type MemoryKind = "fact" | "preference" | "experience" | "rule";
 export type MemoryRelation = "topic" | "related" | "fixed";
 export type MemoryRole = "reader" | "writer" | "verifier";
@@ -281,6 +282,13 @@ export interface AgentMemoryExtensionOptions {
 	processor?: MemoryProcessorMode;
 	/** Automatically observe prompt and tool events to drive graph working-set focus. Defaults to true. */
 	autoObserve?: boolean;
+	/**
+	 * Automatically store completed user/assistant turns as experience records so later sessions can recall them.
+	 * Defaults to false unless PI_AGENT_MEMORY_RECORD_CONVERSATION is set to a truthy value.
+	 */
+	autoRecordConversation?: boolean;
+	/** Scope for automatically recorded conversation turns. Defaults to "workspace". */
+	conversationScope?: ConversationMemoryScope;
 	/** Automatically recall and inject budgeted memory before every LLM call. Defaults to true. */
 	autoRecall?: boolean;
 	/** Automatically stage deterministic graph proposals on verified fixes and before compaction. Defaults to true. */

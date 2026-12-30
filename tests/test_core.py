@@ -266,6 +266,17 @@ except PermissionError:
         self.assertEqual(self.b.recall(refs=[root])["visited"], [root, second])
         self.assertEqual(self.b.recall(text="完全无关")["optional"], [])
 
+    def test_06_entity_idf_and_deterministic_order(self):
+        for idx in range(25):
+            write(self.a, f"noise.{idx:02d}", f"common filler {idx}", entities=["common", "topic"])
+        rare_both = write(self.a, "target.both", "rare entity plus topic", entities=["yoga", "topic"])
+        rare_only = write(self.a, "target.rare", "rare entity alone", entities=["yoga"])
+        packet = self.b.recall(entities=["common", "topic", "yoga"], budget_tokens=2048)
+        top_ids = [item["id"] for item in packet["optional"][:2]]
+        self.assertEqual(top_ids, [rare_both, rare_only])
+        self.assertEqual(packet["optional"][0]["score"], 100)
+        self.assertGreater(packet["optional"][1]["score"], packet["optional"][2]["score"])
+
     def test_07_working(self):
         root, middle, leaf = [write(self.a, key, 1) for key in ("root", "middle", "leaf")]
         self.a.link(src=root, dst=middle)
