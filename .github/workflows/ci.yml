@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  memory-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test memory engine
+        run: python3 -B -m unittest discover -v
+
+  agent-memory-extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install
+      - run: npm run hydrate:model-data
+      - run: npm run build --workspace @earendil-works/pi-coding-agent
+      - run: npx vitest --run packages/coding-agent/test/suite/agent-session-agent-memory.test.ts

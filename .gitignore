@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local memory database and tokens
+.pi-memory/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Node
+node_modules/
+dist/
+out/
+build/
+release/
+release-*/
+*.tsbuildinfo
+.turbo/
+.cache/
+
+# Electron / Playwright artifacts
+.artifacts/
+playwright-report/
+test-results/
+test-results-*/
+
+# Environment and secrets
+.env
+.env.*
+
+# Editors and OS
+.vscode/
+.idea/
+.zed/
+.claude/
+.codex/
+.DS_Store
+*.swp
+*.swo
+
+# Build archives produced by earlier packaging
+*.zip
+*.pyz
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
